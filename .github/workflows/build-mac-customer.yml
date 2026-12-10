@@ -1,4 +1,4 @@
-name: Build Mac customer packages
+name: Transfer verified Mac customer packages
 on:
   push:
     branches: ['hugo/mac-customer-release-2026-12-10']
@@ -6,43 +6,62 @@ on:
 permissions:
   contents: write
 jobs:
-  mac:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
-            runner: macos-15
+            secretName: RTEC_MAC_476096330_ARM64_URL
+            archiveSHA: da79d060e649ee45c8c402f2a38c750f33f3996c38f75e5ea0650b3048af3d6a
           - arch: x64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+            secretName: RTEC_MAC_476096330_X64_URL
+            archiveSHA: 09ed2be0a3699cf00054c66aac6e59ebd0fe7da98a7f9c93e3793abbff4eeba7
+    env:
+      ARCHIVE_URL: ${{ secrets[matrix.secretName] }}
+      ARCHIVE_SHA: ${{ matrix.archiveSHA }}
+      CPU: ${{ matrix.arch }}
+      GH_TOKEN: ${{ github.token }}
+      TARGET_REPO: rtec-instruments/rtec-manual-downloads
+      RELEASE_ID: '476096330'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: rtec-instruments/mft-software-manual
-          ref: 62571dc4e1990898fc015bfc9ae6e588e0f6be64
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm ci
-        working-directory: electron-app
-      - run: python3 electron-app/mac/extract-release.py .mac-stage
-      - run: node electron-app/mac/build.cjs .mac-stage ${{ matrix.arch }}
-      - name: Upload only verified packages to unpublished release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TARGET_REPO: rtec-instruments/rtec-manual-downloads
-          RELEASE_ID: '476096330'
-          CPU: ${{ matrix.arch }}
+      - name: Download and verify the approved binary artifact
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 "$ARCHIVE_URL" --output artifact.zip
+          echo "$ARCHIVE_SHA  artifact.zip" | sha256sum --check
+          python3 - <<'PY'
+          import json,os,zipfile
+          from pathlib import Path
+          out=Path('payload');out.mkdir()
+          with zipfile.ZipFile('artifact.zip') as z:
+              for name in z.namelist():
+                  if name.endswith(('.dmg','.sha256','.json')):
+                      target=out/Path(name).name
+                      assert not target.exists()
+                      with z.open(name) as src,target.open('wb') as dst:
+                          while data:=src.read(1048576):dst.write(data)
+          build=json.loads((out/'mac-build-review.json').read_text())
+          assert build['installerVersion']=='2026.12.10.2' and build['arch']==os.environ['CPU'] and build['electronVersion']=='45.7.0'
+          assert json.loads((out/'mac-install-integration.json').read_text())['status']=='pass'
+          for edition in ['reference','full']:
+              r=json.loads((out/('mac-runtime-smoke-'+edition+'.json')).read_text())
+              assert r['status']=='pass' and r['software']==(edition=='full')
+          PY
+          (cd payload && sha256sum --check *.sha256)
+      - name: Upload verified installers to unpublished customer release
         run: |
           set -euo pipefail
           test "$(gh api repos/$TARGET_REPO/releases/$RELEASE_ID --jq .draft)" = true
-          for name in mac-build-review mac-install-integration mac-runtime-smoke-full mac-runtime-smoke-reference; do
-            cp ".mac-stage/$name.json" ".mac-stage/$name-$CPU.json"
-          done
-          for file in .mac-stage/*.dmg .mac-stage/*.sha256 .mac-stage/*-$CPU.json; do
+          for file in payload/*.dmg payload/*.sha256; do
             filename=$(basename "$file")
-            curl --fail --silent --show-error --request POST               --header "Authorization: Bearer $GH_TOKEN"               --header "Content-Type: application/octet-stream"               --data-binary "@$file"               "https://uploads.github.com/repos/$TARGET_REPO/releases/$RELEASE_ID/assets?name=$filename" > .mac-stage/upload-result.json
-            node -e 'const fs=require("fs"),c=require("crypto"),r=JSON.parse(fs.readFileSync(".mac-stage/upload-result.json"));if(r.digest!=="sha256:"+c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))throw Error("Uploaded asset hash mismatch");console.log("Hash verified: "+r.name)' "$file"
+            curl --fail --silent --show-error --request POST               --header "Authorization: Bearer $GH_TOKEN"               --header "Content-Type: application/octet-stream"               --data-binary "@$file"               "https://uploads.github.com/repos/$TARGET_REPO/releases/$RELEASE_ID/assets?name=$filename" > upload-result.json
+            python3 - "$file" <<'PY'
+          import hashlib,json,sys
+          with open(sys.argv[1],'rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+          r=json.load(open('upload-result.json'));assert r['digest']=='sha256:'+digest
+          print('Uploaded and hash-verified '+r['name'])
+          PY
           done
