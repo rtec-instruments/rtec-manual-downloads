@@ -60,7 +60,7 @@ jobs:
           test "$(gh api repos/$TARGET_REPO/releases/$RELEASE_ID --jq .prerelease)" = true
           for file in payload/*.dmg payload/*.sha256; do
             filename=$(basename "$file")
-            existing=$(gh api "repos/$TARGET_REPO/releases/$RELEASE_ID/assets?per_page=100" --jq ".[] | select(.name == "$filename") | .digest")
+            existing=$(gh api "repos/$TARGET_REPO/releases/$RELEASE_ID/assets?per_page=100" --jq '.[] | [.name,.digest] | @tsv' | awk -v file="$filename" '$1==file {print $2}')
             if [ -n "$existing" ]; then
               test "$existing" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
               echo "Existing asset hash verified: $filename"
