@@ -7,6 +7,9 @@ permissions:
   contents: write
 jobs:
   transfer:
+    concurrency:
+      group: verified-mac-476918159-${{ matrix.arch }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -57,6 +60,12 @@ jobs:
           test "$(gh api repos/$TARGET_REPO/releases/$RELEASE_ID --jq .prerelease)" = true
           for file in payload/*.dmg payload/*.sha256; do
             filename=$(basename "$file")
+            existing=$(gh api "repos/$TARGET_REPO/releases/$RELEASE_ID/assets?per_page=100" --jq ".[] | select(.name == "$filename") | .digest")
+            if [ -n "$existing" ]; then
+              test "$existing" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+              echo "Existing asset hash verified: $filename"
+              continue
+            fi
             curl --fail --silent --show-error --request POST               --header "Authorization: Bearer $GH_TOKEN"               --header "Content-Type: application/octet-stream"               --data-binary "@$file"               "https://uploads.github.com/repos/$TARGET_REPO/releases/$RELEASE_ID/assets?name=$filename" > upload-result.json
             python3 - "$file" <<'PY'
           import hashlib,json,sys
