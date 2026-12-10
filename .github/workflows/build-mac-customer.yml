@@ -14,18 +14,18 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            secretName: RTEC_MAC_476096330_ARM64_URL
-            archiveSHA: da79d060e649ee45c8c402f2a38c750f33f3996c38f75e5ea0650b3048af3d6a
+            secretName: RTEC_MAC_476918159_ARM64_URL
+            archiveSHA: 6316f84fc3dfc47468ba43f5e5268f35fa98098ea00a8da5e3f105cf0608e6f1
           - arch: x64
-            secretName: RTEC_MAC_476096330_X64_URL
-            archiveSHA: 09ed2be0a3699cf00054c66aac6e59ebd0fe7da98a7f9c93e3793abbff4eeba7
+            secretName: RTEC_MAC_476918159_X64_URL
+            archiveSHA: d549637def41f318b42f4f82e007fdc601cd5dbb480586494b818766864fe4cd
     env:
       ARCHIVE_URL: ${{ secrets[matrix.secretName] }}
       ARCHIVE_SHA: ${{ matrix.archiveSHA }}
       CPU: ${{ matrix.arch }}
       GH_TOKEN: ${{ github.token }}
       TARGET_REPO: rtec-instruments/rtec-manual-downloads
-      RELEASE_ID: '476096330'
+      RELEASE_ID: '476918159'
     steps:
       - name: Download and verify the approved binary artifact
         run: |
@@ -44,7 +44,7 @@ jobs:
                       with z.open(name) as src,target.open('wb') as dst:
                           while data:=src.read(1048576):dst.write(data)
           build=json.loads((out/'mac-build-review.json').read_text())
-          assert build['installerVersion']=='2026.12.10.2' and build['arch']==os.environ['CPU'] and build['electronVersion']=='45.7.0'
+          assert build['installerVersion']=='2026.12.10.3' and build['arch']==os.environ['CPU'] and build['electronVersion']=='45.7.0'
           assert json.loads((out/'mac-install-integration.json').read_text())['status']=='pass'
           for edition in ['reference','full']:
               r=json.loads((out/('mac-runtime-smoke-'+edition+'.json')).read_text())
@@ -54,7 +54,7 @@ jobs:
       - name: Upload verified installers to unpublished customer release
         run: |
           set -euo pipefail
-          test "$(gh api repos/$TARGET_REPO/releases/$RELEASE_ID --jq .draft)" = true
+          test "$(gh api repos/$TARGET_REPO/releases/$RELEASE_ID --jq .prerelease)" = true
           for file in payload/*.dmg payload/*.sha256; do
             filename=$(basename "$file")
             curl --fail --silent --show-error --request POST               --header "Authorization: Bearer $GH_TOKEN"               --header "Content-Type: application/octet-stream"               --data-binary "@$file"               "https://uploads.github.com/repos/$TARGET_REPO/releases/$RELEASE_ID/assets?name=$filename" > upload-result.json
