@@ -1,0 +1,48 @@
+name: Build Mac customer packages
+on:
+  push:
+    branches: ['hugo/mac-customer-release-2026-12-10']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: rtec-instruments/mft-software-manual
+          ref: 62571dc4e1990898fc015bfc9ae6e588e0f6be64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: electron-app
+      - run: python3 electron-app/mac/extract-release.py .mac-stage
+      - run: node electron-app/mac/build.cjs .mac-stage ${{ matrix.arch }}
+      - name: Upload only verified packages to unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPO: rtec-instruments/rtec-manual-downloads
+          RELEASE_ID: '476096330'
+          CPU: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$TARGET_REPO/releases/$RELEASE_ID --jq .draft)" = true
+          for name in mac-build-review mac-install-integration mac-runtime-smoke-full mac-runtime-smoke-reference; do
+            cp ".mac-stage/$name.json" ".mac-stage/$name-$CPU.json"
+          done
+          for file in .mac-stage/*.dmg .mac-stage/*.sha256 .mac-stage/*-$CPU.json; do
+            filename=$(basename "$file")
+            curl --fail --silent --show-error --request POST               --header "Authorization: Bearer $GH_TOKEN"               --header "Content-Type: application/octet-stream"               --data-binary "@$file"               "https://uploads.github.com/repos/$TARGET_REPO/releases/$RELEASE_ID/assets?name=$filename" > .mac-stage/upload-result.json
+            node -e 'const fs=require("fs"),c=require("crypto"),r=JSON.parse(fs.readFileSync(".mac-stage/upload-result.json"));if(r.digest!=="sha256:"+c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))throw Error("Uploaded asset hash mismatch");console.log("Hash verified: "+r.name)' "$file"
+          done
